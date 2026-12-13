@@ -4,10 +4,12 @@
   "type": "module",
   "description": "magpie 用量看板：按需读取、Agent / 模型排行与分享海报",
   "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/lyinet/magpie-usage-page.git" },
+  "files": ["page", "README.md", "LICENSE"],
   "keywords": ["magpie", "magpie-plugin", "usage", "dashboard"],
   "magpie": {
     "name": "用量看板",
-    "icon": "page/icon.svg",
+    "icon": "https://raw.githubusercontent.com/lyinet/magpie-usage-page/main/page/icon.svg",
     "summary": {
       "en": "A usage dashboard page for magpie: tokens, cost, requests, agents and models, with a shareable poster.",
       "zh": "magpie 的用量看板页面：tokens、费用、请求数、Agent 与模型排行，可生成分享海报。"
