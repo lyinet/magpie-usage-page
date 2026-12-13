@@ -6,6 +6,21 @@
 界面参考 [tokenglow](https://github.com/lyinet/tokenglow)（MIT）的设计语言：深色为它的配色，
 浅色是同一套结构的亮色版。跟随 magpie 窗口的明暗主题切换。
 
+![用量看板首屏（深色主题，示例数据）](docs/screenshot-dark.png)
+
+<details>
+<summary>浅色主题与整页截图</summary>
+
+![用量看板首屏（浅色主题，示例数据）](docs/screenshot-light.png)
+
+![整页（深色主题，示例数据）](docs/screenshot-dark-full.png)
+
+![整页（浅色主题，示例数据）](docs/screenshot-light-full.png)
+
+</details>
+
+截图里的数字是页面自带的示例数据，不是真实用量。
+
 ## 看板内容
 
 - 顶部悬浮胶囊：状态（实时 / 读取中 / 失败 / 示例）、费用、档位、tokens、缓存命中率、请求数
