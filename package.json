@@ -1,0 +1,26 @@
+{
+  "name": "magpie-usage-page",
+  "version": "0.1.1",
+  "type": "module",
+  "description": "magpie 用量看板：按需读取、Agent / 模型排行与分享海报",
+  "license": "MIT",
+  "keywords": ["magpie", "magpie-plugin", "usage", "dashboard"],
+  "magpie": {
+    "name": "用量看板",
+    "icon": "page/icon.svg",
+    "summary": {
+      "en": "A usage dashboard page for magpie: tokens, cost, requests, agents and models, with a shareable poster.",
+      "zh": "magpie 的用量看板页面：tokens、费用、请求数、Agent 与模型排行，可生成分享海报。"
+    },
+    "page": {
+      "title": "用量看板",
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "titles": {
+        "zh": "用量看板",
+        "zh-TW": "用量看板"
+      }
+    },
+    "permissions": ["usage:day"]
+  }
+}
