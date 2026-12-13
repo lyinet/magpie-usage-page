@@ -2117,6 +2117,15 @@ const POSTER_W = 1200;
 const POSTER_H = 630;
 // space kept between the two stat columns and before the right margin
 const POSTER_GUTTER = 28;
+// weeks of the activity grid, the same span the page's own heat map shows
+const POSTER_WEEKS = 52;
+// the lower half's vertical rhythm: the agent bar, its legend's baseline,
+// and the top of the activity grid. The grid is a full-width square of
+// POSTER_WEEKS columns, so its height follows its width; these place it so
+// its last row ends about a side padding above the card's bottom edge.
+const POSTER_BAR_Y = 352;
+const POSTER_LEGEND_Y = POSTER_BAR_Y + 43;
+const POSTER_GRID_TOP = POSTER_BAR_Y + 90;
 const POSTER_FONT =
   '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif';
 const POSTER_MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
@@ -2264,7 +2273,7 @@ function drawPoster(ctx, data) {
   // who used the tokens: the four biggest, the rest as one grey part
   const total = data.tokens !== null && data.tokens > 0 ? data.tokens : sumOf(agents, "tokens");
   if (total > 0 && top.length) {
-    const barY = 372;
+    const barY = POSTER_BAR_Y;
     const barW = W - pad * 2;
     const slots = stableSlots(state.agentSlot, slotKeys(top, (agent) => agent.id || agent.name));
     const parts = top.map((agent, i) => ({
@@ -2291,41 +2300,49 @@ function drawPoster(ctx, data) {
       if (lx + 14 + width > W - pad) break;
       ctx.fillStyle = part.color;
       ctx.beginPath();
-      ctx.arc(lx + 5, 409, 5, 0, Math.PI * 2);
+      ctx.arc(lx + 5, POSTER_LEGEND_Y - 6, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = pal.ink;
-      ctx.fillText(text, lx + 14, 415);
+      ctx.fillText(text, lx + 14, POSTER_LEGEND_Y);
       lx += 14 + width + 26;
     }
   }
 
-  // the last 26 weeks, one cell a day
-  ctx.fillStyle = pal.dim;
-  ctx.font = `400 15px ${POSTER_FONT}`;
-  ctx.fillText("近 26 周", pad, 462);
-  const { cells } = heatCells(mergedDays(), data.date, 26);
-  cells.forEach((cell, i) => {
-    if (cell.level < 0) return;
-    const x = pad + Math.floor(i / 7) * 16;
-    const y = 476 + (i % 7) * 16;
-    ctx.fillStyle = cell.level ? pal.heat[cell.level - 1] : pal.heat0;
-    roundRect(ctx, x, y, 12, 12, 3);
+  // the last 52 weeks, one cell a day, across the full width of the card
+  const weeks = POSTER_WEEKS;
+  const gridW = W - pad * 2;
+  const pitch = gridW / weeks;
+  const cell = Math.max(2, pitch - 4);
+  const gridTop = POSTER_GRID_TOP;
+  const { cells } = heatCells(mergedDays(), data.date, weeks);
+  if (cells.length) {
+    ctx.fillStyle = pal.dim;
+    ctx.font = `400 15px ${POSTER_FONT}`;
+    ctx.fillText(`近 ${weeks} 周`, pad, gridTop - 14);
+
+    // the brand shares the grid's label line, right-aligned: the grid now
+    // runs the full width, so there is no corner left for it below
+    ctx.textAlign = "right";
+    const brand = "用量看板";
+    ctx.font = `600 26px ${POSTER_FONT}`;
+    const brandWidth = ctx.measureText(brand).width;
+    const brandFill = ctx.createLinearGradient(W - pad - brandWidth, 0, W - pad, 0);
+    brandFill.addColorStop(0, pal.brand[1]);
+    brandFill.addColorStop(0.5, pal.brand[2]);
+    brandFill.addColorStop(1, pal.brand[3]);
+    ctx.fillStyle = brandFill;
+    ctx.fillText(brand, W - pad, gridTop - 14);
+    ctx.textAlign = "left";
+  }
+
+  cells.forEach((day, i) => {
+    if (day.level < 0) return;
+    const x = pad + Math.floor(i / 7) * pitch;
+    const y = gridTop + (i % 7) * pitch;
+    ctx.fillStyle = day.level ? pal.heat[day.level - 1] : pal.heat0;
+    roundRect(ctx, x, y, cell, cell, Math.max(2, cell * 0.25));
     ctx.fill();
   });
-
-  ctx.textAlign = "right";
-  const brand = "用量看板";
-  ctx.font = `600 30px ${POSTER_FONT}`;
-  const brandWidth = ctx.measureText(brand).width;
-  const brandFill = ctx.createLinearGradient(W - pad - brandWidth, 0, W - pad, 0);
-  brandFill.addColorStop(0, pal.brand[1]);
-  brandFill.addColorStop(0.5, pal.brand[2]);
-  brandFill.addColorStop(1, pal.brand[3]);
-  ctx.fillStyle = brandFill;
-  ctx.fillText(brand, W - pad, 556);
-  ctx.fillStyle = pal.dim;
-  ctx.font = `400 15px ${POSTER_FONT}`;
-  ctx.fillText("magpie 本机统计 · 数据不出电脑", W - pad, 584);
 }
 
 function renderPoster(data) {

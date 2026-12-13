@@ -227,7 +227,7 @@ tokens = input + output + cacheRead + cacheWrite
 
 - 逻辑尺寸 1200 × 630，按 2× 像素比输出，成图 2400 × 1260
 - 品牌、档位、日期、tokens 大数字、折算费用、请求数、缓存命中率、最常用 agent、
-  agent 占比条和图例、近 26 周热力图
+  agent 占比条和图例、近 52 周热力图
 - 跟随 magpie 明暗主题；页面切换主题时会自动重画
 - 只用系统字体（PingFang SC / Hiragino Sans GB / 苹方等），不加载外部字体或图片
 - 「保存 PNG」调用 `magpie.image.save(blob, name)`，文件名形如
