@@ -540,7 +540,8 @@ html[data-theme="dark"] .agent-icon.is-mono { filter: invert(1); }
 
 .poster-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(240px, 1fr); gap: 28px; align-items: center; }
 .poster-preview { min-width: 0; }
-.poster-canvas { display: block; width: 100%; height: auto; border-radius: 18px; background: var(--poster-bg); box-shadow: 0 0 0 1px var(--line), 0 20px 50px -24px rgba(0, 0, 0, .6); }
+/* the preview shows the chosen template at its own shape; a tall one is capped so it does not fill the page */
+.poster-canvas { display: block; width: auto; max-width: 100%; max-height: 620px; height: auto; margin: 0 auto; border-radius: 18px; background: var(--poster-bg); box-shadow: 0 0 0 1px var(--line), 0 20px 50px -24px rgba(0, 0, 0, .6); }
 .poster-side { display: grid; gap: 14px; align-content: start; }
 .poster-copy { margin: 0; max-width: 44ch; color: var(--dim); font-size: 12.5px; line-height: 1.75; }
 .poster-actions { display: flex; flex-wrap: wrap; gap: 10px; }

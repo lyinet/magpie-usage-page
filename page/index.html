@@ -219,13 +219,21 @@
 
     <!-- 分享海报 -->
     <article class="card rim span12 poster" style="--d:-3s">
-      <div class="card-head"><h2>分享海报</h2><span class="mono dim">PNG</span></div>
+      <div class="card-head">
+        <h2>分享海报</h2>
+        <div class="seg small" id="poster-seg" role="tablist" aria-label="海报模板">
+          <button type="button" role="tab" data-template="wide" aria-selected="true">横版</button>
+          <button type="button" role="tab" data-template="square" aria-selected="false">方形</button>
+          <button type="button" role="tab" data-template="tall" aria-selected="false">竖版</button>
+          <button type="button" role="tab" data-template="compact" aria-selected="false">精简</button>
+        </div>
+      </div>
       <div class="poster-layout">
         <div class="poster-preview">
           <canvas id="poster-canvas" class="poster-canvas" role="img" aria-label="当前区间的用量海报预览"></canvas>
         </div>
         <div class="poster-side">
-          <p class="poster-copy">把当前区间画成一张卡片：总量、费用、请求数、缓存命中率、最常用的 agent 和近 52 周热力图。图片只在本机绘制，不上传任何数据。</p>
+          <p class="poster-copy">把当前区间画成一张卡片：总量、费用、请求数、缓存命中率、最常用的 agent 和近 52 周热力图。选一种模板，保存或复制的就是它。图片只在本机绘制，不上传任何数据。</p>
           <div class="poster-actions">
             <button id="poster-copy" class="ghost-btn" type="button" disabled>复制图片</button>
             <button id="poster-save" class="primary slim" type="button" disabled>保存 PNG</button>

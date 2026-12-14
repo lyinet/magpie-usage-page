@@ -46,6 +46,7 @@ const state = {
   clock: null,
   expanded: new Set(),
   posterBusy: false,
+  posterTemplate: "wide",
   posterNote: "",
   posterNoteError: false,
   warmed: false,
@@ -2202,11 +2203,107 @@ function fitFont(ctx, text, weight, size, minSize, width) {
   return minSize;
 }
 
-function drawPoster(ctx, data) {
+// The poster templates. Every template draws the same parts — the big
+// number, the stats, the agent bar, the activity grid — laid out for its
+// own size; a template decides the size and which parts it shows.
+//
+//   id      what the picker and the saved file are called
+//   w, h    logical size (the PNG is twice that)
+//   draw    (ctx, parts, pal, W, H) => void
+//
+// All four share the card background, the rounded frame and the top line.
+// The poster templates. Every template draws from the same parts — the
+// big number, the stats, the agents, the activity grid — laid out for its
+// own size; a template decides the size, the order and which parts it
+// shows.
+//
+//   id      what the picker and the saved file are called
+//   w, h    logical size (the PNG is twice that)
+//   draw    (ctx, parts, W, H, pad) => void, after the frame is drawn
+const POSTER_TEMPLATES = [
+  {
+    id: "wide",
+    label: "横版",
+    w: 1200,
+    h: 630,
+    draw(ctx, parts, W, H, pad) {
+      // the big number at the left, the stats at the right
+      posterBigNumber(ctx, parts, pad, 248, 148, 22, 760 - pad - POSTER_GUTTER);
+      posterStats(ctx, parts, [760, 950], 138, 104, W - pad, 38, 28);
+      posterAgentBar(ctx, parts, pad, W - pad * 2, POSTER_BAR_Y, POSTER_LEGEND_Y);
+      posterGrid(ctx, parts, pad, W - pad * 2, POSTER_GRID_TOP, "top");
+    },
+  },
+  {
+    id: "square",
+    label: "方形",
+    w: 1080,
+    h: 1080,
+    draw(ctx, parts, W, H, pad) {
+      posterBigNumber(ctx, parts, pad, 372, 190, 26, W - pad * 2);
+      posterStats(ctx, parts, [pad, 580], 560, 112, W - pad, 44, 32);
+      posterAgentBar(ctx, parts, pad, W - pad * 2, 764, 808);
+      posterGrid(ctx, parts, pad, W - pad * 2, 884, "top");
+    },
+  },
+  {
+    id: "tall",
+    label: "竖版",
+    w: 1080,
+    h: 1440,
+    draw(ctx, parts, W, H, pad) {
+      posterBigNumber(ctx, parts, pad, 380, 210, 28, W - pad * 2);
+      posterStats(ctx, parts, [pad, 580], 560, 140, W - pad, 52, 36);
+      // room to name the agents one by one instead of in a legend
+      posterAgentRows(ctx, parts, pad, W - pad * 2, 890, 62);
+      posterGrid(ctx, parts, pad, W - pad * 2, 1180, "bottom");
+    },
+  },
+  {
+    id: "compact",
+    label: "精简",
+    w: 1200,
+    h: 630,
+    draw(ctx, parts, W, H, pad) {
+      // the figure and the four stats, nothing else
+      posterBigNumber(ctx, parts, pad, 318, 200, 26, 700 - pad - POSTER_GUTTER);
+      posterStats(ctx, parts, [700, 940], 208, 124, W - pad, 44, 30);
+      posterBrand(ctx, parts, W - pad, 520, 30);
+    },
+  },
+];
+
+function posterTemplate(id) {
+  return POSTER_TEMPLATES.find((t) => t.id === id) || POSTER_TEMPLATES[0];
+}
+
+// What every template draws from: the figures, already formatted.
+function posterParts(data) {
   const pal = posterPalette();
-  const W = POSTER_W;
-  const H = POSTER_H;
-  const pad = 56;
+  const hit = hitRateOf(data);
+  const agents = (data.agents || []).filter((agent) => num(agent.tokens) > 0);
+  const top = agents.slice().sort(byTokensThenCost).slice(0, pal.series.length);
+  return {
+    pal,
+    data,
+    head: ["用量看板", currentPeriod().label, rangeLabel(data)].join("   ·   "),
+    big: formatTokens(data.tokens),
+    exact: `${exact(data.tokens)} tokens`,
+    stats: [
+      ["折算", formatCost(data.cost, data)],
+      ["请求", formatTokens(data.calls)],
+      ["缓存命中", hit === null ? "—" : hitText(hit)],
+      ["最常用", top.length ? top[0].name : "—"],
+    ],
+    top,
+    total: data.tokens !== null && data.tokens > 0 ? data.tokens : sumOf(agents, "tokens"),
+    weeks: POSTER_WEEKS,
+    cells: heatCells(mergedDays(), data.date, POSTER_WEEKS).cells,
+  };
+}
+
+// The card every template starts from: ground, frame, and the top line.
+function posterFrame(ctx, pal, W, H, pad, head) {
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = pal.bg;
   ctx.fillRect(0, 0, W, H);
@@ -2220,129 +2317,188 @@ function drawPoster(ctx, data) {
 
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
-  if (!data) {
-    ctx.fillStyle = pal.dim;
-    ctx.font = `400 22px ${POSTER_FONT}`;
-    ctx.textAlign = "center";
-    ctx.fillText("这个时间段还没有可画的海报数据", W / 2, H / 2);
-    return;
-  }
-
+  if (!head) return;
   ctx.fillStyle = pal.dim;
   ctx.font = `500 19px ${POSTER_MONO}`;
-  ctx.fillText(["用量看板", currentPeriod().label, rangeLabel(data)].join("   ·   "), pad, 88);
+  ctx.fillText(head, pad, pad + 32);
+}
 
-  const big = formatTokens(data.tokens);
-  ctx.font = `700 148px ${POSTER_FONT}`;
-  const bigWidth = ctx.measureText(big).width;
-  const fill = ctx.createLinearGradient(pad, 0, pad + bigWidth, 0);
+// The big figure and its exact count under it. A figure wider than the
+// room it has steps down in size instead of running past it.
+function posterBigNumber(ctx, parts, x, baseline, size, subSize, room) {
+  const pal = parts.pal;
+  let px = size;
+  ctx.font = `700 ${px}px ${POSTER_FONT}`;
+  while (px > 48 && ctx.measureText(parts.big).width > room) {
+    px -= 4;
+    ctx.font = `700 ${px}px ${POSTER_FONT}`;
+  }
+  const width = ctx.measureText(parts.big).width;
+  const fill = ctx.createLinearGradient(x, 0, x + width, 0);
   fill.addColorStop(0, pal.big[0]);
   fill.addColorStop(0.5, pal.big[1]);
   fill.addColorStop(1, pal.big[2]);
   ctx.fillStyle = fill;
-  ctx.fillText(big, pad - 6, 248);
+  ctx.fillText(parts.big, x - 6, baseline);
   ctx.fillStyle = pal.dim;
-  ctx.font = `400 22px ${POSTER_MONO}`;
-  ctx.fillText(`${exact(data.tokens)} tokens`, pad, 294);
+  ctx.font = `400 ${subSize}px ${POSTER_MONO}`;
+  ctx.fillText(parts.exact, x, baseline + subSize + 22);
+}
 
-  const hit = hitRateOf(data);
-  const agents = (data.agents || []).filter((agent) => num(agent.tokens) > 0);
-  const byTokens = agents.slice().sort(byTokensThenCost);
-  const top = byTokens.slice(0, pal.series.length);
-  const stats = [
-    ["折算", formatCost(data.cost, data)],
-    ["请求", formatTokens(data.calls)],
-    ["缓存命中", hit === null ? "—" : hitText(hit)],
-    ["最常用", top.length ? top[0].name : "—"],
-  ];
-  const columns = [760, 950];
-  // what a value may take: up to the next column, less a gutter, and on
-  // the right up to the margin
-  const room = (i) => (i % 2 === 0 ? columns[1] - columns[0] : W - pad - columns[1]) - POSTER_GUTTER;
-  stats.forEach(([label, value], i) => {
+// Four labelled figures in a two-by-two block: columns are the x of each
+// column, right is where the right column must end, rowGap the distance
+// between the two rows' labels. A value shrinks to its column's room.
+function posterStats(ctx, parts, columns, top, rowGap, right, size, nameSize) {
+  const pal = parts.pal;
+  parts.stats.forEach(([label, value], i) => {
     const x = columns[i % 2];
-    const y = 138 + Math.floor(i / 2) * 104;
+    const y = top + Math.floor(i / 2) * rowGap;
+    // room: up to the next column less a gutter, or to the margin
+    const room = (i % 2 === 0 ? columns[1] - columns[0] : right - columns[1]) - POSTER_GUTTER;
     ctx.fillStyle = pal.dim;
     ctx.font = `400 17px ${POSTER_FONT}`;
     ctx.fillText(label, x, y);
     ctx.fillStyle = pal.ink;
-    fitFont(ctx, value, 600, i === 3 ? 28 : 38, 20, room(i));
-    ctx.fillText(fitText(ctx, String(value), room(i)), x, y + 44);
+    fitFont(ctx, value, 600, i === 3 ? nameSize : size, 20, room);
+    ctx.fillText(fitText(ctx, String(value), room), x, y + 44);
   });
+}
 
-  // who used the tokens: the four biggest, the rest as one grey part
-  const total = data.tokens !== null && data.tokens > 0 ? data.tokens : sumOf(agents, "tokens");
-  if (total > 0 && top.length) {
-    const barY = POSTER_BAR_Y;
-    const barW = W - pad * 2;
-    const slots = stableSlots(state.agentSlot, slotKeys(top, (agent) => agent.id || agent.name));
-    const parts = top.map((agent, i) => ({
-      name: agent.name,
-      value: num(agent.tokens),
-      color: pal.series[slots[i] % pal.series.length],
-    }));
-    const rest = total - sumOf(top, "tokens");
-    if (rest > 0) parts.push({ name: "其他", value: rest, color: pal.other });
-    let x = pad;
-    for (const part of parts) {
-      const width = (part.value / total) * barW;
-      if (width < 1) continue;
-      ctx.fillStyle = part.color;
-      roundRect(ctx, x, barY, Math.max(2, width - 4), 10, 5);
-      ctx.fill();
-      x += width;
-    }
-    ctx.font = `400 16px ${POSTER_FONT}`;
-    let lx = pad;
-    for (const part of parts) {
-      const text = `${part.name} ${formatPct((part.value / total) * 100)}`;
-      const width = ctx.measureText(text).width;
-      if (lx + 14 + width > W - pad) break;
-      ctx.fillStyle = part.color;
-      ctx.beginPath();
-      ctx.arc(lx + 5, POSTER_LEGEND_Y - 6, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = pal.ink;
-      ctx.fillText(text, lx + 14, POSTER_LEGEND_Y);
-      lx += 14 + width + 26;
-    }
+// The agents' colours, which follow the agent and not its rank.
+function posterAgentColors(parts) {
+  const pal = parts.pal;
+  const slots = stableSlots(state.agentSlot, slotKeys(parts.top, (agent) => agent.id || agent.name));
+  return parts.top.map((agent, i) => ({
+    name: agent.name,
+    value: num(agent.tokens),
+    cost: agent.cost,
+    color: pal.series[slots[i] % pal.series.length],
+  }));
+}
+
+// Who used the tokens: the four biggest as one stacked bar, the rest as a
+// grey part, with a legend under it. Draws nothing when there is no usage.
+function posterAgentBar(ctx, parts, x, width, barY, legendY) {
+  const pal = parts.pal;
+  if (!(parts.total > 0) || !parts.top.length) return;
+  const list = posterAgentColors(parts);
+  const rest = parts.total - sumOf(parts.top, "tokens");
+  if (rest > 0) list.push({ name: "其他", value: rest, color: pal.other });
+  let at = x;
+  for (const part of list) {
+    const w = (part.value / parts.total) * width;
+    if (w < 1) continue;
+    ctx.fillStyle = part.color;
+    roundRect(ctx, at, barY, Math.max(2, w - 4), 10, 5);
+    ctx.fill();
+    at += w;
   }
+  ctx.font = `400 16px ${POSTER_FONT}`;
+  let lx = x;
+  for (const part of list) {
+    const text = `${part.name} ${formatPct((part.value / parts.total) * 100)}`;
+    const w = ctx.measureText(text).width;
+    if (lx + 14 + w > x + width) break;
+    ctx.fillStyle = part.color;
+    ctx.beginPath();
+    ctx.arc(lx + 5, legendY - 6, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = pal.ink;
+    ctx.fillText(text, lx + 14, legendY);
+    lx += 14 + w + 26;
+  }
+}
 
-  // the last 52 weeks, one cell a day, across the full width of the card
-  const weeks = POSTER_WEEKS;
-  const gridW = W - pad * 2;
-  const pitch = gridW / weeks;
-  const cell = Math.max(2, pitch - 4);
-  const gridTop = POSTER_GRID_TOP;
-  const { cells } = heatCells(mergedDays(), data.date, weeks);
-  if (cells.length) {
-    ctx.fillStyle = pal.dim;
-    ctx.font = `400 15px ${POSTER_FONT}`;
-    ctx.fillText(`近 ${weeks} 周`, pad, gridTop - 14);
-
-    // the brand shares the grid's label line, right-aligned: the grid now
-    // runs the full width, so there is no corner left for it below
+// The same four agents as rows, one a line: name, tokens, cost, and a bar
+// of its share. For a template tall enough to name them.
+function posterAgentRows(ctx, parts, x, width, top, rowH) {
+  const pal = parts.pal;
+  if (!(parts.total > 0) || !parts.top.length) return;
+  ctx.fillStyle = pal.dim;
+  ctx.font = `400 15px ${POSTER_FONT}`;
+  ctx.fillText("Agent", x, top - 24);
+  posterAgentColors(parts).forEach((agent, i) => {
+    const y = top + i * rowH;
+    const share = agent.value / parts.total;
+    ctx.fillStyle = agent.color;
+    ctx.beginPath();
+    ctx.arc(x + 6, y - 7, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = pal.ink;
+    ctx.font = `500 22px ${POSTER_FONT}`;
+    ctx.fillText(fitText(ctx, agent.name, width * 0.48), x + 24, y);
     ctx.textAlign = "right";
-    const brand = "用量看板";
-    ctx.font = `600 26px ${POSTER_FONT}`;
-    const brandWidth = ctx.measureText(brand).width;
-    const brandFill = ctx.createLinearGradient(W - pad - brandWidth, 0, W - pad, 0);
-    brandFill.addColorStop(0, pal.brand[1]);
-    brandFill.addColorStop(0.5, pal.brand[2]);
-    brandFill.addColorStop(1, pal.brand[3]);
-    ctx.fillStyle = brandFill;
-    ctx.fillText(brand, W - pad, gridTop - 14);
+    ctx.fillText(formatTokens(agent.value), x + width - 130, y);
+    ctx.fillStyle = pal.dim;
+    ctx.font = `400 18px ${POSTER_FONT}`;
+    ctx.fillText(formatCost(agent.cost, parts.data), x + width, y);
     ctx.textAlign = "left";
-  }
+    ctx.fillStyle = pal.heat0;
+    roundRect(ctx, x, y + 14, width, 4, 2);
+    ctx.fill();
+    ctx.fillStyle = agent.color;
+    roundRect(ctx, x, y + 14, Math.max(4, width * share), 4, 2);
+    ctx.fill();
+  });
+}
+
+// The last 52 weeks, one cell a day, across the given width. brandSide
+// says where the brand goes: "top" shares the grid's label line, "bottom"
+// is a line under the grid.
+function posterGrid(ctx, parts, x, width, top, brandSide) {
+  const pal = parts.pal;
+  const { cells, weeks } = parts;
+  if (!cells.length) return;
+  const pitch = width / weeks;
+  const cell = Math.max(2, pitch - 4);
+  const labelY = top - 14;
+
+  ctx.fillStyle = pal.dim;
+  ctx.font = `400 15px ${POSTER_FONT}`;
+  ctx.fillText(`近 ${weeks} 周`, x, labelY);
+  if (brandSide === "top") posterBrand(ctx, parts, x + width, labelY, 26);
 
   cells.forEach((day, i) => {
     if (day.level < 0) return;
-    const x = pad + Math.floor(i / 7) * pitch;
-    const y = gridTop + (i % 7) * pitch;
     ctx.fillStyle = day.level ? pal.heat[day.level - 1] : pal.heat0;
-    roundRect(ctx, x, y, cell, cell, Math.max(2, cell * 0.25));
+    roundRect(ctx, x + Math.floor(i / 7) * pitch, top + (i % 7) * pitch, cell, cell, Math.max(2, cell * 0.25));
     ctx.fill();
   });
+
+  if (brandSide === "bottom") posterBrand(ctx, parts, x + width, top + 7 * pitch + 64, 40);
+}
+
+function posterBrand(ctx, parts, right, baseline, size) {
+  const pal = parts.pal;
+  const brand = "用量看板";
+  ctx.textAlign = "right";
+  ctx.font = `600 ${size}px ${POSTER_FONT}`;
+  const width = ctx.measureText(brand).width;
+  const fill = ctx.createLinearGradient(right - width, 0, right, 0);
+  fill.addColorStop(0, pal.brand[1]);
+  fill.addColorStop(0.5, pal.brand[2]);
+  fill.addColorStop(1, pal.brand[3]);
+  ctx.fillStyle = fill;
+  ctx.fillText(brand, right, baseline);
+  ctx.textAlign = "left";
+}
+
+function drawPoster(ctx, data, templateId) {
+  const template = posterTemplate(templateId);
+  const { w: W, h: H } = template;
+  const pad = W >= 1100 ? 56 : 64;
+  if (!data) {
+    const pal = posterPalette();
+    posterFrame(ctx, pal, W, H, pad, "");
+    ctx.textAlign = "center";
+    ctx.fillStyle = pal.dim;
+    ctx.font = `400 22px ${POSTER_FONT}`;
+    ctx.fillText("这个时间段还没有可画的海报数据", W / 2, H / 2);
+    return;
+  }
+  const parts = posterParts(data);
+  posterFrame(ctx, parts.pal, W, H, pad, parts.head);
+  template.draw(ctx, parts, W, H, pad);
 }
 
 function renderPoster(data) {
@@ -2360,12 +2516,15 @@ function renderPoster(data) {
     setPosterNote("这个环境不支持 canvas 绘图，无法生成海报。", true);
     return;
   }
+  renderPosterTemplates();
   const scale = 2;
-  canvas.width = POSTER_W * scale;
-  canvas.height = POSTER_H * scale;
+  const template = posterTemplate(state.posterTemplate);
+  canvas.width = template.w * scale;
+  canvas.height = template.h * scale;
+  canvas.dataset.template = template.id;
   try {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    drawPoster(ctx, data);
+    drawPoster(ctx, data, template.id);
     // nothing to draw is not a poster to export
     if (data) canvas.dataset.ready = "1";
     else delete canvas.dataset.ready;
@@ -2374,6 +2533,25 @@ function renderPoster(data) {
     setPosterNote("海报绘制失败，请刷新页面重试。", true);
   }
   updatePosterButtons();
+}
+
+function renderPosterTemplates() {
+  for (const button of document.querySelectorAll("#poster-seg button")) {
+    const on = button.dataset.template === state.posterTemplate;
+    button.setAttribute("aria-selected", on ? "true" : "false");
+    button.tabIndex = on ? 0 : -1;
+  }
+}
+
+function selectPosterTemplate(id, shouldFocus) {
+  if (!POSTER_TEMPLATES.some((t) => t.id === id)) return;
+  state.posterTemplate = id;
+  renderPosterTemplates();
+  renderPoster(activeData());
+  if (shouldFocus) {
+    const button = document.querySelector(`#poster-seg button[data-template="${id}"]`);
+    if (button) button.focus();
+  }
 }
 
 function setPosterNote(text, isError) {
@@ -2409,7 +2587,8 @@ function updatePosterButtons() {
     } else if (!hasPoster) {
       hint.textContent = "这个区间还没有可画的海报数据。";
     } else {
-      hint.textContent = `海报跟随当前主题生成 · ${canvas ? canvas.width : 0} × ${
+      const template = posterTemplate(state.posterTemplate);
+      hint.textContent = `${template.label} · 跟随当前主题生成 · ${canvas ? canvas.width : 0} × ${
         canvas ? canvas.height : 0
       } px`;
     }
@@ -2435,7 +2614,7 @@ async function sharePoster(kind) {
       );
     });
     if (kind === "save") {
-      const name = `magpie-usage-${state.active}-${data.date || localDate()}.png`;
+      const name = `magpie-usage-${state.active}-${state.posterTemplate}-${data.date || localDate()}.png`;
       const result = await bridge.image.save(blob, name);
       setPosterNote(result && result.path ? `已保存到 ${result.path}` : "已保存 PNG", false);
     } else {
@@ -2938,6 +3117,21 @@ function bindEvents() {
   const copy = $("poster-copy");
   if (save) save.addEventListener("click", () => sharePoster("save"));
   if (copy) copy.addEventListener("click", () => sharePoster("copy"));
+
+  const templateButtons = Array.from(document.querySelectorAll("#poster-seg button"));
+  for (const button of templateButtons) {
+    button.addEventListener("click", () => selectPosterTemplate(button.dataset.template, false));
+    button.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      let index = templateButtons.indexOf(button);
+      if (event.key === "ArrowLeft") index = (index - 1 + templateButtons.length) % templateButtons.length;
+      if (event.key === "ArrowRight") index = (index + 1) % templateButtons.length;
+      if (event.key === "Home") index = 0;
+      if (event.key === "End") index = templateButtons.length - 1;
+      selectPosterTemplate(templateButtons[index].dataset.template, true);
+    });
+  }
 
   bindCharts();
 
