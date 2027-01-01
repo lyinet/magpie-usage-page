@@ -77,18 +77,47 @@
     <!-- 总量 + 光弧曲线 + 构成 -->
     <article class="card rim span8 hero" style="--d:-6s">
       <div class="card-head">
-        <h2 id="hero-title">今天 Tokens</h2>
-        <span class="mono dim" id="hero-meta">—</span>
+        <div class="hero-heading">
+          <h2 id="hero-title">今天 Tokens</h2>
+          <span class="mono dim" id="hero-meta">—</span>
+        </div>
+        <div class="seg small" id="hero-seg" role="tablist" aria-label="用量明细">
+          <button type="button" role="tab" id="hero-tab-overview" data-view="overview" aria-controls="hero-overview" aria-selected="true">概览</button>
+          <button type="button" role="tab" id="hero-tab-models" data-view="modelDetails" aria-controls="hero-detail" aria-selected="false" tabindex="-1">模型</button>
+          <button type="button" role="tab" id="hero-tab-agents" data-view="agents" aria-controls="hero-detail" aria-selected="false" tabindex="-1">智能体</button>
+          <button type="button" role="tab" id="hero-tab-providers" data-view="providers" aria-controls="hero-detail" aria-selected="false" tabindex="-1" title="按供应商查看算力用量">算力</button>
+        </div>
       </div>
       <div class="hero-num"><span id="hero-big">—</span><span class="mono dim exact" id="hero-exact"></span></div>
-      <div class="curve-box">
-        <svg id="curve" preserveAspectRatio="none" tabindex="0" role="group" aria-label="每日 tokens 走势，可用左右方向键逐日查看"></svg>
-        <p class="curve-note mono" id="curve-note" hidden></p>
-        <p class="curve-empty dim" id="curve-empty" hidden></p>
-        <div class="curve-axis mono dim" id="curve-axis"></div>
+      <div class="hero-body">
+        <div id="hero-overview" role="tabpanel" aria-labelledby="hero-tab-overview">
+          <div class="curve-box">
+            <svg id="curve" preserveAspectRatio="none" tabindex="0" role="group" aria-label="每日 tokens 走势，可用左右方向键逐日查看"></svg>
+            <p class="curve-note mono" id="curve-note" hidden></p>
+            <p class="curve-empty dim" id="curve-empty" hidden></p>
+            <div class="curve-axis mono dim" id="curve-axis"></div>
+          </div>
+          <div class="mix-bar" id="mix-bar" aria-hidden="true"></div>
+          <div class="breakdown" id="breakdown"></div>
+        </div>
+        <div id="hero-detail" role="tabpanel" hidden>
+          <div class="hero-table" tabindex="0" role="region" aria-label="用量明细">
+            <table aria-label="用量明细">
+              <thead>
+                <tr>
+                  <th scope="col" id="hero-dimension"></th>
+                  <th scope="col">调用</th>
+                  <th scope="col">Tokens</th>
+                  <th scope="col">费用</th>
+                  <th scope="col">成功率</th>
+                </tr>
+              </thead>
+              <tbody id="hero-rows"></tbody>
+            </table>
+          </div>
+          <p id="hero-note" class="tiny dim" role="status" hidden></p>
+        </div>
       </div>
-      <div class="mix-bar" id="mix-bar" aria-hidden="true"></div>
-      <div class="breakdown" id="breakdown"></div>
     </article>
 
     <!-- Agent 排行 -->
@@ -222,18 +251,36 @@
       <div class="card-head">
         <h2>分享海报</h2>
         <div class="seg small" id="poster-seg" role="tablist" aria-label="海报模板">
-          <button type="button" role="tab" data-template="wide" aria-selected="true">横版</button>
-          <button type="button" role="tab" data-template="square" aria-selected="false">方形</button>
-          <button type="button" role="tab" data-template="tall" aria-selected="false">竖版</button>
-          <button type="button" role="tab" data-template="compact" aria-selected="false">精简</button>
+          <button type="button" role="tab" id="poster-tab-wide" data-template="wide" aria-controls="poster-preview" aria-selected="true">横版</button>
+          <button type="button" role="tab" id="poster-tab-square" data-template="square" aria-controls="poster-preview" aria-selected="false">方形</button>
+          <button type="button" role="tab" id="poster-tab-tall" data-template="tall" aria-controls="poster-preview" aria-selected="false">竖版</button>
+          <button type="button" role="tab" id="poster-tab-compact" data-template="compact" aria-controls="poster-preview" aria-selected="false">精简</button>
         </div>
       </div>
       <div class="poster-layout">
-        <div class="poster-preview">
+        <div class="poster-preview" id="poster-preview" role="tabpanel" aria-label="海报预览">
           <canvas id="poster-canvas" class="poster-canvas" role="img" aria-label="当前区间的用量海报预览"></canvas>
         </div>
         <div class="poster-side">
-          <p class="poster-copy">把当前区间画成一张卡片：总量、费用、请求数、缓存命中率、最常用的 agent 和近 52 周热力图。选一种模板，保存或复制的就是它。图片只在本机绘制，不上传任何数据。</p>
+          <div class="poster-setting">
+            <h3 id="poster-group-label">占比横条</h3>
+            <div class="seg small" id="poster-group" role="tablist" aria-labelledby="poster-group-label">
+              <button type="button" role="tab" id="poster-tab-models" data-view="modelDetails" aria-controls="poster-preview" aria-selected="false" tabindex="-1">模型</button>
+              <button type="button" role="tab" id="poster-tab-agents" data-view="agents" aria-controls="poster-preview" aria-selected="true">智能体</button>
+              <button type="button" role="tab" id="poster-tab-providers" data-view="providers" aria-controls="poster-preview" aria-selected="false" tabindex="-1" title="按供应商统计">算力</button>
+            </div>
+          </div>
+          <div class="poster-setting">
+            <h3 id="poster-metrics-label">四项指标</h3>
+            <button id="poster-reset" type="button">恢复默认指标</button>
+          </div>
+          <div class="poster-metrics" id="poster-metrics" role="group" aria-labelledby="poster-metrics-label">
+            <label>左上<select aria-label="左上指标"></select></label>
+            <label>右上<select aria-label="右上指标"></select></label>
+            <label>左下<select aria-label="左下指标"></select></label>
+            <label>右下<select aria-label="右下指标"></select></label>
+          </div>
+          <p class="poster-copy" id="poster-description">按智能体查看 Tokens 占比和最常用智能体排名。</p>
           <div class="poster-actions">
             <button id="poster-copy" class="ghost-btn" type="button" disabled>复制图片</button>
             <button id="poster-save" class="primary slim" type="button" disabled>保存 PNG</button>

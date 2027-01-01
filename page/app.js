@@ -31,9 +31,19 @@ const CURVE_H = 150;
 const HEAT_WEEKS = 53;
 const WAVE_DAYS = 60;
 const SLOT_CLASSES = ["c-blue", "c-pink", "c-violet", "c-peach"];
+const DEFAULT_POSTER_METRICS = ["cost", "calls", "cacheHit", "mostUsed"];
+const POSTER_METRICS = [
+  ["cost", "折算"], ["calls", "请求"], ["tokens", "Tokens"], ["cacheHit", "缓存命中"],
+  ["errorRate", "错误率"], ["input", "输入"], ["output", "输出"],
+  ["cacheRead", "缓存读取"], ["cacheWrite", "缓存写入"], ["unpriced", "无价格请求"],
+  ["perCall", "平均每次"], ["activeDays", "活跃天数"], ["mostUsed", "最常用"],
+];
 
 const state = {
   active: "today",
+  posterTemplate: "wide",
+  posterGroup: "agents",
+  posterMetrics: [...DEFAULT_POSTER_METRICS],
   // One entry per period: { data, at, loading, error, startedAt, request, promise }
   // A period is read only when it is opened, refreshed, or warmed in the
   // background; switching tabs never reads the other periods.
@@ -46,15 +56,13 @@ const state = {
   clock: null,
   expanded: new Set(),
   posterBusy: false,
-  posterTemplate: "wide",
   posterNote: "",
   posterNoteError: false,
   warmed: false,
   view: "heat",
   series: { pts: [], note: "" },
-  // a model's and an agent's colour follows the one it had before, not its rank
   modelSlot: new Map(),
-  agentSlot: new Map(),
+  posterSlots: new Map(),
   heatKey: "",
   waveKey: "",
   curveKey: "",
@@ -468,37 +476,42 @@ function normalizeAgent(raw) {
   };
 }
 
+function mergeUsage(group, row) {
+  for (const key of ["calls", "errors", "tokens", "cost", "unpriced"]) {
+    group[key] = group[key] === null || row[key] === null ? null : group[key] + row[key];
+  }
+}
+
 function aggregateModels(agents) {
   const groups = new Map();
   for (const agent of agents) {
     for (const model of agent.models) {
-      const key = `${model.provider || ""}\u0000${model.model}`;
-      let group = groups.get(key);
+      const key = `${model.provider || model.providerName}\u0000${model.model}`;
+      const group = groups.get(key);
       if (!group) {
-        group = {
-          id: model.id,
-          model: model.model,
-          provider: model.provider,
-          providerName: model.providerName,
-          icon: model.icon,
-          calls: null,
-          errors: null,
-          tokens: null,
-          cost: null,
-          unpriced: null,
-          agents: 0,
-        };
-        groups.set(key, group);
+        groups.set(key, { ...model, agents: 1 });
+      } else {
+        mergeUsage(group, model);
+        group.agents += 1;
       }
-      group.calls = sumMaybe(group.calls, model.calls);
-      group.errors = sumMaybe(group.errors, model.errors);
-      group.tokens = sumMaybe(group.tokens, model.tokens);
-      group.cost = sumMaybe(group.cost, model.cost);
-      group.unpriced = sumMaybe(group.unpriced, model.unpriced);
-      group.agents += 1;
     }
   }
-  return [...groups.values()].sort(byTokensThenCost).slice(0, 20);
+  return [...groups.values()].sort(byTokensThenCost);
+}
+
+function aggregateProviders(models) {
+  const groups = new Map();
+  for (const model of models) {
+    const key = model.provider || model.providerName;
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { ...model, name: model.providerName || key || "未标明供应商", modelCount: 1 });
+    } else {
+      mergeUsage(group, model);
+      group.modelCount += 1;
+    }
+  }
+  return [...groups.values()].sort(byTokensThenCost);
 }
 
 function normalizeDay(raw, periodId) {
@@ -507,6 +520,7 @@ function normalizeDay(raw, periodId) {
     .map(normalizeAgent)
     .filter(Boolean)
     .sort(byCostThenTokens);
+  const modelDetails = aggregateModels(agents);
   const days = (Array.isArray(raw.days) ? raw.days : [])
     .map((day) => {
       if (!day || typeof day !== "object") return null;
@@ -539,7 +553,9 @@ function normalizeDay(raw, periodId) {
     agents,
     moreAgents: pickNumber(raw, ["moreAgents", "more_agents"]) || 0,
     hiddenModels: agents.reduce((n, agent) => n + (agent.moreModels || 0), 0),
-    models: aggregateModels(agents),
+    models: modelDetails.slice(0, 20),
+    modelDetails,
+    providers: aggregateProviders(modelDetails),
     days,
     icons: raw.icons && typeof raw.icons === "object" ? raw.icons : {},
   };
@@ -732,131 +748,61 @@ function demoDays(today) {
   return days;
 }
 
-function demoModels() {
-  return [
-    {
-      model: "claude-sonnet-4-5",
-      provider: "anthropic",
-      providerName: "Anthropic",
-      calls: 58,
-      input: 620000,
-      output: 48000,
-      cacheRead: 410000,
-      cacheWrite: 6000,
-      cost: 2.31,
-    },
-    {
-      model: "gpt-5.2",
-      provider: "openai",
-      providerName: "OpenAI",
-      calls: 34,
-      input: 280000,
-      output: 22000,
-      cacheRead: 160000,
-      cacheWrite: 0,
-      cost: 0.42,
-    },
-    {
-      model: "gemini-3.5-flash",
-      provider: "google",
-      providerName: "Google",
-      calls: 19,
-      input: 96000,
-      output: 12000,
-      cacheRead: 52000,
-      cacheWrite: 0,
-      cost: 0.06,
-    },
-    {
-      model: "deepseek-chat",
-      provider: "deepseek",
-      providerName: "DeepSeek",
-      calls: 9,
-      input: 54000,
-      output: 6800,
-      cacheRead: 24000,
-      cacheWrite: 0,
-      cost: 0.01,
-    },
-    {
-      model: "kimi-k2",
-      provider: "moonshot",
-      providerName: "Moonshot",
-      calls: 6,
-      input: 31000,
-      output: 4200,
-      cacheRead: 15000,
-      cacheWrite: 0,
-      cost: 0.008,
-    },
-  ];
-}
-
-function demoAgents(scale) {
-  const models = demoModels();
-  return [
+function demoAgents({ scale, calls, errors, cost }) {
+  const sonnet = { model: "claude-sonnet-4-5", provider: "anthropic", providerName: "Anthropic" };
+  const gpt = { model: "gpt-5.2", provider: "openai", providerName: "OpenAI" };
+  const flash = { model: "gemini-3.5-flash", provider: "google", providerName: "Google" };
+  const deepseek = { model: "deepseek-chat", provider: "deepseek", providerName: "DeepSeek" };
+  const kimi = { model: "kimi-k2", provider: "moonshot", providerName: "Moonshot" };
+  const agents = [
     {
       id: "claude",
       name: "Claude Code",
       icon: "",
-      calls: Math.round(88 * scale),
-      input: Math.round(880000 * scale),
-      output: Math.round(62000 * scale),
-      cacheRead: Math.round(610000 * scale),
-      cacheWrite: Math.round(8000 * scale),
-      cost: 2.84 * scale,
-      models,
+      input: 880000, output: 62000, cacheRead: 610000, cacheWrite: 8000,
+      calls: 83, cost: 2.82, errors: Math.ceil(errors / 2), models: [sonnet, gpt],
     },
     {
-      id: "cursor",
-      name: "Cursor CLI",
-      icon: "",
-      calls: Math.round(31 * scale),
-      input: Math.round(240000 * scale),
-      output: Math.round(21000 * scale),
-      cacheRead: Math.round(120000 * scale),
-      cacheWrite: 0,
-      cost: 0.42 * scale,
-      models: models.slice(1, 3),
+      id: "cursor", name: "Cursor CLI",
+      input: 240000, output: 21000, cacheRead: 120000, cacheWrite: 0,
+      calls: 31, cost: 0.42, errors: Math.floor(errors / 2), models: [gpt, flash],
     },
     {
-      id: "pi",
-      name: "Pi",
-      icon: "",
-      calls: Math.round(18 * scale),
-      input: Math.round(98000 * scale),
-      output: Math.round(8800 * scale),
-      cacheRead: Math.round(36000 * scale),
-      cacheWrite: 0,
-      cost: 0,
-      unpriced: Math.round(18 * scale),
-      models: models.slice(2, 4),
+      id: "pi", name: "Pi",
+      input: 98000, output: 8800, cacheRead: 36000, cacheWrite: 0,
+      calls: 18, cost: 0, errors: 0, models: [flash, deepseek],
     },
     {
-      id: "codex",
-      name: "Codex",
-      icon: "",
-      calls: Math.round(9 * scale),
-      input: Math.round(66000 * scale),
-      output: Math.round(4700 * scale),
-      cacheRead: Math.round(46000 * scale),
-      cacheWrite: 0,
-      cost: 0.16 * scale,
-      models: models.slice(1, 2),
+      id: "codex", name: "Codex",
+      input: 66000, output: 4700, cacheRead: 46000, cacheWrite: 0,
+      calls: 9, cost: 0.16, errors: 0, models: [gpt],
     },
     {
-      id: "dsh",
-      name: "DeepSeek Harness",
-      icon: "",
-      calls: Math.round(5 * scale),
-      input: Math.round(21000 * scale),
-      output: Math.round(1900 * scale),
-      cacheRead: Math.round(9000 * scale),
-      cacheWrite: 0,
-      cost: 0.02 * scale,
-      models: models.slice(3, 5),
+      id: "dsh", name: "DeepSeek Harness",
+      input: 21000, output: 1900, cacheRead: 9000, cacheWrite: 0,
+      calls: 5, cost: 0.02, errors: 0, models: [deepseek, kimi],
     },
   ];
+  for (const agent of agents) {
+    for (const key of ["input", "output", "cacheRead", "cacheWrite"]) agent[key] = Math.round(agent[key] * scale);
+    agent.calls = Math.round(agent.calls * calls / 146);
+    agent.cost = Math.round(agent.cost * cost / 3.42 * 100) / 100;
+  }
+  agents[0].calls += calls - sumOf(agents, "calls");
+  agents[0].cost += cost - sumOf(agents, "cost");
+  for (const agent of agents) {
+    agent.unpriced = agent.cost === 0 ? agent.calls : 0;
+    const [primary, secondary] = agent.models;
+    const first = { ...primary };
+    const second = { ...secondary };
+    for (const key of ["calls", "errors", "input", "output", "cacheRead", "cacheWrite", "cost", "unpriced"]) {
+      const unit = key === "cost" ? 100 : 1;
+      second[key] = secondary ? Math.round(agent[key] * unit * 0.25) / unit : 0;
+      first[key] = agent[key] - second[key];
+    }
+    agent.models = secondary ? [first, second] : [first];
+  }
+  return agents;
 }
 
 function demoData() {
@@ -871,7 +817,7 @@ function demoData() {
   const raw = {};
   for (const period of PERIODS) {
     const spec = totals[period.id];
-    const agents = demoAgents(spec.scale);
+    const agents = demoAgents(spec);
     const sums = agents.reduce(
       (sum, agent) => ({
         input: sum.input + (agent.input || 0),
@@ -892,7 +838,7 @@ function demoData() {
       cacheRead: sums.cacheRead,
       cacheWrite: sums.cacheWrite,
       cost: spec.cost,
-      unpriced: 12,
+      unpriced: sumOf(agents, "unpriced"),
       currency: "usd",
       rate: 7.2,
       agents,
@@ -1232,6 +1178,64 @@ function renderMix(data) {
   box.append(cell);
 }
 
+function renderHeroDetails(data) {
+  const tab = $("hero-seg").querySelector('[aria-selected="true"]');
+  const view = tab.dataset.view;
+  const overview = view === "overview";
+  const panel = $("hero-detail");
+  // Keep the chart's layout so switching views never changes the card height.
+  $("hero-overview").inert = !overview;
+  panel.hidden = overview;
+  if (overview) return;
+
+  panel.setAttribute("aria-labelledby", tab.id);
+  const dimension = view === "providers" ? "算力供应商" : tab.textContent;
+  setText("hero-dimension", dimension);
+  const rows = !data ? [] : view === "agents" ? data.agents.slice().sort(byTokensThenCost) : data[view];
+  const table = panel.querySelector(".hero-table");
+  table.hidden = !rows.length;
+  const scope = `${state.active}:${view}`;
+  if (table.dataset.scope !== scope) {
+    table.dataset.scope = scope;
+    table.scrollTop = table.scrollLeft = 0;
+  }
+
+  const note = $("hero-note");
+  const notes = [];
+  if (!data) notes.push(isSkeleton() ? "正在读取…" : "读取失败，请刷新重试");
+  else if (data.calls === 0) notes.push(currentPeriod().emptyTitle);
+  else if (!rows.length) notes.push(`当前区间没有${dimension}明细`);
+  if (data?.moreAgents) notes.push(`另有 ${exact(data.moreAgents)} 个智能体未展开`);
+  if (view !== "agents" && data?.hiddenModels) notes.push(`另有 ${exact(data.hiddenModels)} 个模型未展开`);
+  note.textContent = notes.join(" · ");
+  note.hidden = !notes.length;
+
+  const fragment = document.createDocumentFragment();
+  for (const row of rows) {
+    const tr = make("tr");
+    const name = make("th", "", row.name || row.model);
+    name.scope = "row";
+    const sub = view === "modelDetails" ? row.providerName || row.provider
+      : `${view === "agents" ? row.models.length + row.moreModels : row.modelCount} 个模型`;
+    if (sub) name.append(make("small", "", sub));
+    const tokens = make("td", "", formatTokens(row.tokens));
+    if (row.tokens !== null) {
+      tokens.title = `${exact(row.tokens)} tokens`;
+      if (data.tokens > 0) tokens.append(make("small", "", formatPct(row.tokens / data.tokens * 100)));
+    }
+    const cost = make("td", "", formatCost(row.cost, data));
+    if (row.unpriced > 0) cost.append(make("small", "", `${exact(row.unpriced)} 次无价格`));
+    const success = make("td", "", "—");
+    if (row.calls > 0 && row.errors !== null) {
+      success.textContent = `${((row.calls - row.errors) / row.calls * 100).toFixed(2)}%`;
+      success.append(make("small", "", `失败 ${exact(row.errors)} 次`));
+    }
+    tr.append(name, make("td", "", exact(row.calls)), tokens, cost, success);
+    fragment.append(tr);
+  }
+  $("hero-rows").replaceChildren(fragment);
+}
+
 function renderHero(data, series) {
   const period = currentPeriod();
   setText("hero-title", `${period.label} Tokens`);
@@ -1240,6 +1244,7 @@ function renderHero(data, series) {
   setText("hero-exact", data && data.tokens !== null ? `${exact(data.tokens)} tokens` : "");
   renderCurve(data, series);
   renderMix(data);
+  renderHeroDetails(data);
 }
 
 /* ---------- rendering: agents ---------- */
@@ -2230,7 +2235,7 @@ const POSTER_TEMPLATES = [
       // the big number at the left, the stats at the right
       posterBigNumber(ctx, parts, pad, 248, 148, 22, 760 - pad - POSTER_GUTTER);
       posterStats(ctx, parts, [760, 950], 138, 104, W - pad, 38, 28);
-      posterAgentBar(ctx, parts, pad, W - pad * 2, POSTER_BAR_Y, POSTER_LEGEND_Y);
+      posterGroupBar(ctx, parts, pad, W - pad * 2, POSTER_BAR_Y, POSTER_LEGEND_Y);
       posterGrid(ctx, parts, pad, W - pad * 2, POSTER_GRID_TOP, "top");
     },
   },
@@ -2242,7 +2247,7 @@ const POSTER_TEMPLATES = [
     draw(ctx, parts, W, H, pad) {
       posterBigNumber(ctx, parts, pad, 372, 190, 26, W - pad * 2);
       posterStats(ctx, parts, [pad, 580], 560, 112, W - pad, 44, 32);
-      posterAgentBar(ctx, parts, pad, W - pad * 2, 764, 808);
+      posterGroupBar(ctx, parts, pad, W - pad * 2, 764, 808);
       posterGrid(ctx, parts, pad, W - pad * 2, 884, "top");
     },
   },
@@ -2255,7 +2260,7 @@ const POSTER_TEMPLATES = [
       posterBigNumber(ctx, parts, pad, 380, 210, 28, W - pad * 2);
       posterStats(ctx, parts, [pad, 580], 560, 140, W - pad, 52, 36);
       // room to name the agents one by one instead of in a legend
-      posterAgentRows(ctx, parts, pad, W - pad * 2, 890, 62);
+      posterGroupRows(ctx, parts, pad, W - pad * 2, 890, 62);
       posterGrid(ctx, parts, pad, W - pad * 2, 1180, "bottom");
     },
   },
@@ -2277,26 +2282,61 @@ function posterTemplate(id) {
   return POSTER_TEMPLATES.find((t) => t.id === id) || POSTER_TEMPLATES[0];
 }
 
+function posterEntries(data, view) {
+  return (data[view] || [])
+    .filter((row) => row.tokens !== null && row.tokens > 0)
+    .slice()
+    .sort(byTokensThenCost)
+    .slice(0, SLOT_CLASSES.length)
+    .map((row) => ({
+      id: view === "providers" ? row.id || row.provider || row.name : row.id || row.name || row.model,
+      name: row.name || row.model,
+      modelCount: row.modelCount,
+      tokens: row.tokens,
+      value: num(row.tokens),
+      cost: row.cost,
+      colorKey: `${view}:${row.id || row.name || row.model}`,
+    }));
+}
+
+function posterMetricValues(data, top) {
+  const hit = hitRateOf(data);
+  const value = {
+    tokens: () => formatTokens(data.tokens),
+    cost: () => formatCost(data.cost, data),
+    calls: () => formatTokens(data.calls),
+    cacheHit: () => hit === null ? "—" : hitText(hit),
+    errorRate: () => data.calls > 0 && data.errors !== null ? formatPct(data.errors / data.calls * 100) : "—",
+    input: () => formatTokens(data.input),
+    output: () => formatTokens(data.output),
+    cacheRead: () => formatTokens(data.cacheRead),
+    cacheWrite: () => formatTokens(data.cacheWrite),
+    unpriced: () => data.unpriced === null ? "—" : exact(data.unpriced),
+    perCall: () => data.calls > 0 && data.tokens !== null ? `${formatTokens(data.tokens / data.calls)} tokens` : "—",
+    activeDays: () => activeDaysOf(data) === null ? "—" : `${exact(activeDaysOf(data))} 天`,
+    mostUsed: () => top[0]?.name || "—",
+  };
+  const label = new Map(POSTER_METRICS);
+  return state.posterMetrics.map((id) => [
+    id === "mostUsed" ? `${label.get(id)}${{ modelDetails: "模型", agents: "智能体", providers: "算力" }[state.posterGroup]}` : label.get(id),
+    value[id](),
+  ]);
+}
+
 // What every template draws from: the figures, already formatted.
 function posterParts(data) {
   const pal = posterPalette();
-  const hit = hitRateOf(data);
-  const agents = (data.agents || []).filter((agent) => num(agent.tokens) > 0);
-  const top = agents.slice().sort(byTokensThenCost).slice(0, pal.series.length);
+  const top = posterEntries(data, state.posterGroup);
   return {
     pal,
     data,
+    group: { modelDetails: "模型", agents: "智能体", providers: "算力" }[state.posterGroup],
     head: ["用量看板", currentPeriod().label, rangeLabel(data)].join("   ·   "),
     big: formatTokens(data.tokens),
     exact: `${exact(data.tokens)} tokens`,
-    stats: [
-      ["折算", formatCost(data.cost, data)],
-      ["请求", formatTokens(data.calls)],
-      ["缓存命中", hit === null ? "—" : hitText(hit)],
-      ["最常用", top.length ? top[0].name : "—"],
-    ],
+    stats: posterMetricValues(data, top),
     top,
-    total: data.tokens !== null && data.tokens > 0 ? data.tokens : sumOf(agents, "tokens"),
+    total: data.tokens !== null && data.tokens > 0 ? data.tokens : sumOf(top, "tokens"),
     weeks: POSTER_WEEKS,
     cells: heatCells(mergedDays(), data.date, POSTER_WEEKS).cells,
   };
@@ -2365,59 +2405,59 @@ function posterStats(ctx, parts, columns, top, rowGap, right, size, nameSize) {
 }
 
 // The agents' colours, which follow the agent and not its rank.
-function posterAgentColors(parts) {
-  const pal = parts.pal;
-  const slots = stableSlots(state.agentSlot, slotKeys(parts.top, (agent) => agent.id || agent.name));
-  return parts.top.map((agent, i) => ({
-    name: agent.name,
-    value: num(agent.tokens),
-    cost: agent.cost,
-    color: pal.series[slots[i] % pal.series.length],
-  }));
+function posterGroupColors(parts) {
+  const slots = stableSlots(state.posterSlots, slotKeys(parts.top, (entry) => entry.colorKey));
+  return parts.top.map((entry, index) => ({ ...entry, color: parts.pal.series[slots[index] % parts.pal.series.length] }));
 }
 
 // Who used the tokens: the four biggest as one stacked bar, the rest as a
 // grey part, with a legend under it. Draws nothing when there is no usage.
-function posterAgentBar(ctx, parts, x, width, barY, legendY) {
+function posterGroupBar(ctx, parts, x, width, barY, legendY) {
   const pal = parts.pal;
   if (!(parts.total > 0) || !parts.top.length) return;
-  const list = posterAgentColors(parts);
+  const list = posterGroupColors(parts);
+  ctx.fillStyle = pal.dim;
+  ctx.font = `400 14px ${POSTER_FONT}`;
+  ctx.fillText(parts.group, x, barY - 12);
   const rest = parts.total - sumOf(parts.top, "tokens");
-  if (rest > 0) list.push({ name: "其他", value: rest, color: pal.other });
+  if (rest > 0) list.push({ name: "其他", tokens: rest, color: pal.other });
   let at = x;
   for (const part of list) {
-    const w = (part.value / parts.total) * width;
+    const w = (part.tokens / parts.total) * width;
     if (w < 1) continue;
     ctx.fillStyle = part.color;
     roundRect(ctx, at, barY, Math.max(2, w - 4), 10, 5);
     ctx.fill();
     at += w;
   }
-  ctx.font = `400 16px ${POSTER_FONT}`;
-  let lx = x;
-  for (const part of list) {
-    const text = `${part.name} ${formatPct((part.value / parts.total) * 100)}`;
-    const w = ctx.measureText(text).width;
-    if (lx + 14 + w > x + width) break;
-    ctx.fillStyle = part.color;
+  const legend = list.map((part) => `${part.name} ${formatPct(part.tokens / parts.total * 100)}`);
+  const itemWidth = width / legend.length;
+  let fontSize = 15;
+  ctx.font = `400 ${fontSize}px ${POSTER_FONT}`;
+  while (fontSize > 10 && legend.some((text) => ctx.measureText(text).width > itemWidth - 22)) {
+    ctx.font = `400 ${--fontSize}px ${POSTER_FONT}`;
+  }
+  for (const [index, text] of legend.entries()) {
+    const left = x + index * itemWidth;
+    const maxTextWidth = Math.max(28, itemWidth - 22);
+    ctx.fillStyle = list[index].color;
     ctx.beginPath();
-    ctx.arc(lx + 5, legendY - 6, 5, 0, Math.PI * 2);
+    ctx.arc(left + 5, legendY - 6, 4, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = pal.ink;
-    ctx.fillText(text, lx + 14, legendY);
-    lx += 14 + w + 26;
+    ctx.fillText(fitText(ctx, text, maxTextWidth), left + 13, legendY);
   }
 }
 
 // The same four agents as rows, one a line: name, tokens, cost, and a bar
 // of its share. For a template tall enough to name them.
-function posterAgentRows(ctx, parts, x, width, top, rowH) {
+function posterGroupRows(ctx, parts, x, width, top, rowH) {
   const pal = parts.pal;
   if (!(parts.total > 0) || !parts.top.length) return;
   ctx.fillStyle = pal.dim;
   ctx.font = `400 15px ${POSTER_FONT}`;
-  ctx.fillText("Agent", x, top - 24);
-  posterAgentColors(parts).forEach((agent, i) => {
+  ctx.fillText(parts.group, x, top - 24);
+  posterGroupColors(parts).forEach((agent, i) => {
     const y = top + i * rowH;
     const share = agent.value / parts.total;
     ctx.fillStyle = agent.color;
@@ -2517,8 +2557,15 @@ function renderPoster(data) {
     return;
   }
   renderPosterTemplates();
+  renderPosterControls();
   const scale = 2;
   const template = posterTemplate(state.posterTemplate);
+  const group = { modelDetails: "模型", agents: "智能体", providers: "算力" }[state.posterGroup];
+  const metrics = new Map(POSTER_METRICS);
+  canvas.setAttribute(
+    "aria-label",
+    `${template.label}海报预览：按${group}显示 Tokens 占比；${state.posterMetrics.map((id) => id === "mostUsed" ? `最常用${group}` : metrics.get(id)).join("、")}。`
+  );
   canvas.width = template.w * scale;
   canvas.height = template.h * scale;
   canvas.dataset.template = template.id;
@@ -2541,6 +2588,52 @@ function renderPosterTemplates() {
     button.setAttribute("aria-selected", on ? "true" : "false");
     button.tabIndex = on ? 0 : -1;
   }
+}
+
+function renderPosterControls() {
+  const groupLabel = { modelDetails: "模型", agents: "智能体", providers: "算力" }[state.posterGroup];
+  for (const button of $("poster-group").querySelectorAll("button")) {
+    const on = button.dataset.view === state.posterGroup;
+    button.setAttribute("aria-selected", String(on));
+    button.tabIndex = on ? 0 : -1;
+    button.setAttribute("aria-label", button.textContent);
+  }
+  $("poster-description").textContent = `横条按${groupLabel}的 Tokens 占比；最常用${groupLabel}按 Tokens 排名。`;
+  const groupTab = $("poster-group").querySelector('[aria-selected="true"]');
+  const templateTab = $("poster-seg").querySelector('[aria-selected="true"]');
+  $("poster-preview").setAttribute("aria-labelledby", `${groupTab.id} ${templateTab.id}`);
+
+  const options = POSTER_METRICS.map(([value, label]) => [value, value === "mostUsed" ? `${label}${groupLabel}` : label]);
+  for (const [index, select] of $("poster-metrics").querySelectorAll("select").entries()) {
+    if (!select.options.length) {
+      select.append(...options.map(([value]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        return option;
+      }));
+    }
+    for (const option of select.options) {
+      const item = options.find(([value]) => value === option.value);
+      if (item) option.textContent = item[1];
+    }
+    select.value = state.posterMetrics[index];
+  }
+}
+
+function selectPosterGroup(view) {
+  if (!["modelDetails", "agents", "providers"].includes(view) || view === state.posterGroup) return;
+  state.posterGroup = view;
+  renderPosterControls();
+  renderPoster(activeData());
+}
+
+function selectPosterMetric(index, value) {
+  if (!Number.isInteger(index) || !POSTER_METRICS.some(([id]) => id === value)) return;
+  const other = state.posterMetrics.indexOf(value);
+  if (other >= 0 && other !== index) state.posterMetrics[other] = state.posterMetrics[index];
+  state.posterMetrics[index] = value;
+  renderPosterControls();
+  renderPoster(activeData());
 }
 
 function selectPosterTemplate(id, shouldFocus) {
@@ -2869,15 +2962,22 @@ function selectPeriod(id, shouldFocus) {
   }
 }
 
-function selectView(view, shouldFocus) {
-  if (!["heat", "wave", "models"].includes(view)) return;
-  state.view = view;
-  hideTip();
-  renderActivityView();
-  if (shouldFocus) {
-    const button = document.querySelector(`#act-seg button[data-view="${view}"]`);
-    if (button) button.focus();
-  }
+function bindViewTabs(id, select) {
+  const buttons = Array.from($(id).querySelectorAll("button"));
+  buttons.forEach((button, index) => {
+    button.addEventListener("click", () => select(button));
+    button.addEventListener("keydown", (event) => {
+      let next;
+      if (event.key === "ArrowLeft") next = (index - 1 + buttons.length) % buttons.length;
+      else if (event.key === "ArrowRight") next = (index + 1) % buttons.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = buttons.length - 1;
+      else return;
+      event.preventDefault();
+      select(buttons[next]);
+      buttons[next].focus();
+    });
+  });
 }
 
 // Arrow keys walk a row of marks; each step shows what the mark stands for.
@@ -3088,20 +3188,20 @@ function bindEvents() {
     });
   }
 
-  const viewButtons = Array.from(document.querySelectorAll("#act-seg button"));
-  for (const button of viewButtons) {
-    button.addEventListener("click", () => selectView(button.dataset.view, false));
-    button.addEventListener("keydown", (event) => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      let index = viewButtons.indexOf(button);
-      if (event.key === "ArrowLeft") index = (index - 1 + viewButtons.length) % viewButtons.length;
-      if (event.key === "ArrowRight") index = (index + 1) % viewButtons.length;
-      if (event.key === "Home") index = 0;
-      if (event.key === "End") index = viewButtons.length - 1;
-      selectView(viewButtons[index].dataset.view, true);
-    });
-  }
+  bindViewTabs("hero-seg", (selected) => {
+    hideCurvePoint();
+    for (const button of $("hero-seg").querySelectorAll("button")) {
+      button.setAttribute("aria-selected", String(button === selected));
+      button.tabIndex = button === selected ? 0 : -1;
+    }
+    renderHeroDetails(activeData());
+  });
+
+  bindViewTabs("act-seg", (button) => {
+    state.view = button.dataset.view;
+    hideTip();
+    renderActivityView();
+  });
 
   for (const card of document.querySelectorAll(".period")) {
     const go = () => selectPeriod(card.dataset.period, false);
@@ -3113,25 +3213,23 @@ function bindEvents() {
     });
   }
 
-  const save = $("poster-save");
-  const copy = $("poster-copy");
-  if (save) save.addEventListener("click", () => sharePoster("save"));
-  if (copy) copy.addEventListener("click", () => sharePoster("copy"));
-
-  const templateButtons = Array.from(document.querySelectorAll("#poster-seg button"));
-  for (const button of templateButtons) {
-    button.addEventListener("click", () => selectPosterTemplate(button.dataset.template, false));
-    button.addEventListener("keydown", (event) => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      let index = templateButtons.indexOf(button);
-      if (event.key === "ArrowLeft") index = (index - 1 + templateButtons.length) % templateButtons.length;
-      if (event.key === "ArrowRight") index = (index + 1) % templateButtons.length;
-      if (event.key === "Home") index = 0;
-      if (event.key === "End") index = templateButtons.length - 1;
-      selectPosterTemplate(templateButtons[index].dataset.template, true);
-    });
+  $("poster-group").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-view]");
+    if (button) selectPosterGroup(button.dataset.view);
+  });
+  bindViewTabs("poster-group", (button) => selectPosterGroup(button.dataset.view));
+  for (const [index, select] of $("poster-metrics").querySelectorAll("select").entries()) {
+    select.addEventListener("change", () => selectPosterMetric(index, select.value));
   }
+  $("poster-reset").addEventListener("click", () => {
+    state.posterMetrics = [...DEFAULT_POSTER_METRICS];
+    renderPosterControls();
+    renderPoster(activeData());
+  });
+
+  $("poster-save").addEventListener("click", () => sharePoster("save"));
+  $("poster-copy").addEventListener("click", () => sharePoster("copy"));
+  bindViewTabs("poster-seg", (button) => selectPosterTemplate(button.dataset.template, false));
 
   bindCharts();
 
